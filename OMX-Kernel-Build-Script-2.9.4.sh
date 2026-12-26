@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# omx-kernel v2.9.3
+# omx-kernel v2.9.4
 # GNU GPL. NO WARRANTY.
 #
 # Default: classic XanMod + OM donor .config
@@ -10,10 +10,10 @@
 set -Eeuo pipefail
 
 readonly PROGNAME="omx-kernel"
-readonly VERSION="2.9.4"
+readonly VERSION="2.9.3"
 readonly WORKDIR="${TMPDIR:-/tmp}/${PROGNAME}-work-${USER:-user}"
 readonly LOG_DIR="${WORKDIR}/logs"
-readonly DISK_MIN_GIB=30
+readonly DISK_MIN_GIB=10
 readonly RPM_NAME="kernel-xanmod-desktop"
 readonly RPM_TOPDIR="${HOME}/rpmbuild"
 readonly XANMOD_GIT_GITLAB="https://gitlab.com/xanmod/linux.git"
@@ -438,6 +438,8 @@ stamp_critical_config() {
     -e '/^CONFIG_EARLY_PRINTK/d' -e '/^# CONFIG_EARLY_PRINTK/d' \
     -e '/^CONFIG_IKHEADERS=/d' -e '/^# CONFIG_IKHEADERS /d' \
     -e '/^CONFIG_X86_64_VERSION=/d' \
+    -e '/^CONFIG_KERNEL_/d' -e '/^# CONFIG_KERNEL_/d' \
+    -e '/^CONFIG_MODULE_COMPRESS/d' -e '/^# CONFIG_MODULE_COMPRESS/d' \
     "$f"
   [[ -n "$X86_LEVEL" ]] && echo "CONFIG_X86_64_VERSION=${X86_LEVEL}" >> "$f"
   cat >> "$f" <<'EOF'
@@ -471,6 +473,9 @@ CONFIG_GDB_SCRIPTS=y
 CONFIG_EARLY_PRINTK=y
 CONFIG_EARLY_PRINTK_EFI=y
 # CONFIG_IKHEADERS is not set
+CONFIG_KERNEL_LZ4=y
+CONFIG_RD_LZ4=y
+# CONFIG_MODULE_COMPRESS is not set
 EOF
   if (( NO_NATIVE )); then
     echo '# CONFIG_X86_NATIVE_CPU is not set' >> "$f"
@@ -794,9 +799,7 @@ ExclusiveArch:  x86_64
 %global kernel_ver ${kv}
 AutoReq:        no
 AutoProv:       no
-%global _use_internal_dependency_generator 0
-%global __find_provides %{nil}
-%global __find_requires %{nil}
+%global _use_internal_dependency_generator 1
 %global debug_package %{nil}
 %global __find_debuginfo /bin/true
 Source0:        ${dirname}.tar
@@ -934,8 +937,6 @@ run_rpmbuild() {
   rpmbuild -bb --nodeps --nocheck \
     --define "debug_package %{nil}" \
     --define "__find_debuginfo /bin/true" \
-    --define "__find_provides %{nil}" \
-    --define "__find_requires %{nil}" \
     --define "_build_pkgcheck %{nil}" \
     --define "_build_pkgcheck_set %{nil}" \
     --define "_build_pkgcheck_srpm %{nil}" \
@@ -1073,19 +1074,6 @@ main() {
       PROPELLER_PREFIX="$(realpath -m "$PROPELLER_PREFIX")"
       [[ -r "${PROPELLER_PREFIX}_cc_profile.txt" && -r "${PROPELLER_PREFIX}_ld_profile.txt" ]] \
         || die "missing ${PROPELLER_PREFIX}_cc_profile.txt and/or ${PROPELLER_PREFIX}_ld_profile.txt"
-      # v23 generate_propeller_profiles emits 'g' edge-weight lines that this
-      # build's LLVM 19 rejects (LLVM ERROR: invalid specifier: 'g', abort).
-      # Sanitize into a .llvm19 profile pair and build from that instead;
-      # the user's originals are never modified.
-      if grep -q '^g[[:space:]]' "${PROPELLER_PREFIX}_cc_profile.txt" 2>/dev/null; then
-        pp_sanitized="${PROPELLER_PREFIX}.llvm19"
-        grep -v '^g[[:space:]]' "${PROPELLER_PREFIX}_cc_profile.txt" > "${pp_sanitized}_cc_profile.txt" || true
-        [[ -s "${pp_sanitized}_cc_profile.txt" ]] \
-          || die "sanitized Propeller CC profile is empty (input was all 'g' lines?)"
-        cp "${PROPELLER_PREFIX}_ld_profile.txt" "${pp_sanitized}_ld_profile.txt"
-        info "Propeller CC profile: stripped 'g' lines (v23 tool output vs LLVM 19); building with ${pp_sanitized}"
-        PROPELLER_PREFIX="$pp_sanitized"
-      fi
     fi
   fi
   [[ -z "$X86_LEVEL" || "$X86_LEVEL" =~ ^[1-4]$ ]] || die "--x86-level takes 1-4"
